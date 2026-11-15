@@ -225,8 +225,29 @@ void main() {
     expect(counts[food.id], await repo.transactionCount(food.id));
   });
 
-  test('转账没有分类，usageCounts 不会因 NULL 崩溃', () async {
-    final account = await AccountRepository(db).ensure(name: '招商银行');
+  test('「其他」永远排在同层末尾，不管排序号', () async {
+    // 造一个排序号比「其他」更大的自建分类，模拟分类库落库后的真实账本
+    final work = await repo.ensure(name: '工作', type: CategoryType.expense);
+    final fallback = (await repo.findByName('其他', CategoryType.expense))!;
+    expect(work.sortOrder, greaterThan(fallback.sortOrder));
+
+    final roots = await repo.roots(CategoryType.expense);
+    expect(roots.last.name, '其他');
+    expect(roots.map((c) => c.name).toList().indexOf('工作'),
+        lessThan(roots.length - 1));
+
+    final all = await repo.all(CategoryType.expense);
+    final expenseRoots = all.where((c) => c.parentId == null).toList();
+    expect(expenseRoots.last.name, '其他');
+
+    final allCategories = await repo.allCategories();
+    final incomeRoots = allCategories
+        .where((c) => c.parentId == null && c.type == CategoryType.income)
+        .toList();
+    expect(incomeRoots.last.name, '其他收入');
+  });
+
+  test('转账没有分类，usageCounts 不会因 NULL 崩溃', () async {    final account = await AccountRepository(db).ensure(name: '招商银行');
     final other = await AccountRepository(db).ensure(name: '微信');
     final transactions = TransactionRepository(db);
     await transactions.create(

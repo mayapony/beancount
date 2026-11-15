@@ -49,7 +49,7 @@ class CategoryRepository {
         (t) => OrderingTerm(expression: t.sortOrder),
         (t) => OrderingTerm(expression: t.name),
       ]);
-    return query.get();
+    return _fallbackLast(await query.get());
   }
 
   /// 全部分类（两级都在内），按类型与排序号排好——记账面板一次取走。
@@ -60,7 +60,7 @@ class CategoryRepository {
         (t) => OrderingTerm(expression: t.sortOrder),
         (t) => OrderingTerm(expression: t.name),
       ]);
-    return query.get();
+    return _fallbackLast(await query.get());
   }
 
   /// 一级分类（`parentId` 为空）。
@@ -71,15 +71,36 @@ class CategoryRepository {
         (t) => OrderingTerm(expression: t.sortOrder),
         (t) => OrderingTerm(expression: t.name),
       ]);
-    return query.get();
+    return _fallbackLast(await query.get());
   }
 
   Future<List<Category>> childrenOf(String parentId) async {
     final query = _db.select(_db.categories)
       ..where((t) => t.parentId.equals(parentId))
       ..orderBy([(t) => OrderingTerm(expression: t.sortOrder)]);
-    return query.get();
+    return _fallbackLast(await query.get());
   }
+
+  /// 「其他 / 其他收入」永远是兜底项，固定在同类同层的末尾。
+  ///
+  /// 它的 `sortOrder` 是 11（设计色板的最后一位），可分类库落库、用户自建的新分类
+  /// 都会拿到更大的序号——不管的话「其他」会夹在「宠物」和「工作」中间，用户
+  /// 在一个五列网格里找兜底项要扫全场。
+  static List<Category> _fallbackLast(List<Category> rows) {
+    final sorted = [...rows];
+    sorted.sort((a, b) {
+      final aFallback = isFallbackName(a.name);
+      final bFallback = isFallbackName(b.name);
+      if (aFallback != bFallback) return aFallback ? 1 : -1;
+      final byOrder = a.sortOrder.compareTo(b.sortOrder);
+      return byOrder != 0 ? byOrder : a.name.compareTo(b.name);
+    });
+    return sorted;
+  }
+
+  /// 兜底分类名：支出侧「其他」、收入侧「其他收入」。
+  static bool isFallbackName(String name) =>
+      name == '其他' || name == '其他收入';
 
   Future<Category?> byId(String id) {
     return (_db.select(_db.categories)..where((t) => t.id.equals(id)))
