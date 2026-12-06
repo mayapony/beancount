@@ -135,6 +135,58 @@ void main() {
     );
   });
 
+  test('setBalanceTo 反推期初，转账与收支都算进去', () async {
+    final from = await accounts.create(
+      name: '招商银行卡',
+      initialBalanceCents: 100000,
+    );
+    final to = await accounts.create(name: '支付宝');
+    final food = (await categories.findByName('餐饮', CategoryType.expense))!;
+    await transactions.create(
+      NewTransaction(
+        type: EntryType.transfer,
+        amountCents: 50000,
+        accountId: from.id,
+        toAccountId: to.id,
+        happenedAt: DateTime(2026, 10, 18, 12),
+        note: '存到支付宝',
+      ),
+    );
+    await transactions.create(
+      NewTransaction(
+        type: EntryType.expense,
+        amountCents: 3850,
+        categoryId: food.id,
+        accountId: from.id,
+        happenedAt: DateTime(2026, 10, 18, 13),
+        note: '午饭',
+      ),
+    );
+
+    // 转出账户：1000 − 500 − 38.50 = 461.50；校准到 200 时期初 = 200 + 538.50
+    await accounts.setBalanceTo(from.id, targetBalanceCents: 20000);
+    final fromSaved = (await accounts.byId(from.id))!;
+    expect(fromSaved.initialBalanceCents, 73850, reason: '目标 − 净影响');
+    expect(
+      (await accounts.withBalances())
+          .firstWhere((b) => b.account.id == from.id)
+          .balanceCents,
+      20000,
+    );
+
+    // 转入账户：0 + 500 = 500 → 校准成 200，期初自己变成 -300
+    await accounts.setBalanceTo(to.id, targetBalanceCents: 20000);
+    final toSaved = (await accounts.byId(to.id))!;
+    expect(toSaved.initialBalanceCents, 20000 - 50000);
+    expect(
+      (await accounts.withBalances())
+          .firstWhere((b) => b.account.id == to.id)
+          .balanceCents,
+      20000,
+    );
+    expect(await transactions.count(), 2, reason: '校准不动交易');
+  });
+
   test('delete：有交易引用被拒，无引用可删', () async {
     final used = await accounts.ensure(name: '有账账户');
     final empty = await accounts.ensure(name: '空账户');

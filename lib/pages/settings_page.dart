@@ -245,7 +245,7 @@ class SettingsPage extends StatelessWidget {
                     icon: Icons.account_balance_wallet_rounded,
                     color: const Color(0xFF0EA5E9),
                     title: '账户',
-                    subtitle: '名称、类型与期初余额',
+                    subtitle: '名称、类型与当前余额校准',
                     onTap: () => Navigator.of(context).push(
                       MaterialPageRoute<void>(
                         builder: (_) => AccountsPage(repository: accounts),

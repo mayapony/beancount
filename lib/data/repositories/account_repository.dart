@@ -237,6 +237,8 @@ class AccountRepository {
   }
 
   /// 改名 / 改类型 / 改期初余额。余额仍然由期初 + 交易推导，这里不写任何余额字段。
+  ///
+  /// 用户想改「当前余额」时不要直接调用它做算术，走 [setBalanceTo]。
   Future<void> update(
     String id, {
     String? name,
@@ -277,6 +279,27 @@ class AccountRepository {
             : (dueDay == null ? const Value.absent() : Value(dueDay)),
       ),
     );
+  }
+
+  /// 按实际余额校准：让推导出来的当前余额等于 [targetBalanceCents]。
+  ///
+  /// 只反推期初余额（期初 = 目标 − 收入 + 支出 + 转出 − 转入），
+  /// 余额依旧不落库，交易一笔不动。
+  Future<void> setBalanceTo(
+    String id, {
+    required int targetBalanceCents,
+  }) async {
+    final matches =
+        (await withBalances()).where((item) => item.account.id == id);
+    if (matches.isEmpty) {
+      throw ArgumentError.value(id, 'id', '账户不存在');
+    }
+    final item = matches.first;
+    final net = item.incomeCents -
+        item.expenseCents -
+        item.transferOutCents +
+        item.transferInCents;
+    await update(id, initialBalanceCents: targetBalanceCents - net);
   }
 
   /// 币种统一成大写 ISO 代码；空值按本位币。

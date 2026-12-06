@@ -83,7 +83,7 @@ void main() {
     expect(created.initialBalanceCents, 100000);
   });
 
-  testWidgets('改期初余额后当前余额随之变化', (tester) async {
+  testWidgets('填当前余额后自动反推期初', (tester) async {
     final wallet = await accounts.create(
       name: '钱包',
       initialBalanceCents: 100000,
@@ -105,12 +105,19 @@ void main() {
 
     await tester.tap(find.text('钱包'));
     await tester.pumpAndSettle();
+    expect(find.text('当前余额'), findsOneWidget);
+
     await tester.enterText(find.byType(TextField).last, '2000');
+    await tester.pumpAndSettle();
+    expect(find.textContaining('期初余额将反推为 2038.50'), findsOneWidget);
+
     await tester.tap(find.text('保存'));
     await tester.pumpAndSettle();
 
-    expect(find.text('1,961.50'), findsOneWidget);
-    expect(await transactions.count(), 1, reason: '改期初不动交易');
+    expect(find.text('2,000.00'), findsOneWidget);
+    final saved = (await accounts.byId(wallet.id))!;
+    expect(saved.initialBalanceCents, 203850, reason: '2000.00 + 38.50');
+    expect(await transactions.count(), 1, reason: '校准不动交易');
   });
 
   testWidgets('删除有交易的账户：提示笔数且不删除', (tester) async {
@@ -150,7 +157,7 @@ void main() {
     expect(await accounts.byId(empty.id), isNull);
   });
 
-  testWidgets('输入法弹起后期初余额与保存键仍露在键盘上方', (tester) async {
+  testWidgets('输入法弹起后余额输入框与保存键仍露在键盘上方', (tester) async {
     await accounts.create(name: '支付宝');
     await pumpPage(tester);
 
@@ -164,13 +171,13 @@ void main() {
 
     final keyboardTop = tester.view.physicalSize.height / 2.75 - 400;
 
-    // 面板让位给键盘后内容会滚：把期初余额和保存键都滚到可见处
-    await tester.ensureVisible(find.text('期初余额'));
+    // 面板让位给键盘后内容会滚：把余额输入框和保存键都滚到可见处
+    await tester.ensureVisible(find.text('当前余额'));
     await tester.pumpAndSettle();
     expect(
-      tester.getBottomLeft(find.text('期初余额')).dy,
+      tester.getBottomLeft(find.text('当前余额')).dy,
       lessThanOrEqualTo(keyboardTop + 1),
-      reason: '期初余额输入框不该被输入法盖住',
+      reason: '余额输入框不该被输入法盖住',
     );
 
     await tester.ensureVisible(find.text('保存'));

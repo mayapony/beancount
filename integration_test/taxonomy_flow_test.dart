@@ -121,7 +121,7 @@ void main() {
     expect(await transactions.count(), 1);
   });
 
-  testWidgets('账户：新建 → 改期初 → 删除；有交易时拒删', (tester) async {
+  testWidgets('账户：新建 → 按当前余额校准 → 删除；有交易时拒删', (tester) async {
     await pump(tester, AccountsPage(repository: accounts));
 
     // 新建账户
@@ -158,18 +158,18 @@ void main() {
     expect(find.textContaining('有 1 笔交易在使用该账户'), findsOneWidget);
     expect(await accounts.byId(created.id), isNotNull);
 
-    // 改期初余额 → 余额变化
+    // 填当前余额 → 自动反推期初，余额变成填的数
     await tester.enterText(find.byType(TextField).last, '2000');
     await tester.tap(find.text('保存'));
     await tester.pumpAndSettle();
-    expect(find.text('1,961.50'), findsOneWidget);
+    expect(find.text('2,000.00'), findsOneWidget);
 
-    // 重开库仍在
+    // 重开库仍在：2000 − (−38.50) = 2038.50
     await db.close();
     db = open();
     accounts = AccountRepository(db);
     await db.select(db.accounts).get();
     final reopened = (await accounts.all()).firstWhere((a) => a.name == '支付宝');
-    expect(reopened.initialBalanceCents, 200000);
+    expect(reopened.initialBalanceCents, 203850);
   });
 }

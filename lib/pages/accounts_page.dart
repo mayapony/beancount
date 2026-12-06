@@ -10,7 +10,7 @@ import '../theme/tokens.dart';
 import '../utils/money.dart';
 import '../widgets/common.dart';
 
-/// 账户管理：改名字、类型、期初余额，删掉建错的账户。
+/// 账户管理：改名字、类型，按实际余额校准（自动反推期初），删掉建错的账户。
 class AccountsPage extends StatefulWidget {
   const AccountsPage({super.key, required this.repository});
 
@@ -39,14 +39,14 @@ class _AccountsPageState extends State<AccountsPage> {
     });
   }
 
-  Future<void> _openEditor({Account? account}) async {
+  Future<void> _openEditor({AccountBalance? item}) async {
     final changed = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (_) => _AccountEditor(
         repository: widget.repository,
-        existing: account,
+        item: item,
       ),
     );
     if (changed == true) await _reload();
@@ -96,7 +96,7 @@ class _AccountsPageState extends State<AccountsPage> {
                       for (var i = 0; i < _items.length; i++) ...[
                         _AccountRow(
                           item: _items[i],
-                          onTap: () => _openEditor(account: _items[i].account),
+                          onTap: () => _openEditor(item: _items[i]),
                         ),
                         if (i != _items.length - 1)
                           Divider(
@@ -111,7 +111,7 @@ class _AccountsPageState extends State<AccountsPage> {
                 ),
                 const SizedBox(height: BeanSpace.section),
                 Text(
-                  '余额 = 期初余额 + 收入 − 支出，由交易推导，不单独存。',
+                  '余额由「期初余额 + 收支」推导，不单独存；填「当前余额」会自动反推期初。',
                   style: TextStyle(
                     fontSize: 12,
                     color: palette.textSecondary,
@@ -226,10 +226,10 @@ class _AccountRow extends StatelessWidget {
 
 /// 新建 / 编辑账户面板。
 class _AccountEditor extends StatefulWidget {
-  const _AccountEditor({required this.repository, this.existing});
+  const _AccountEditor({required this.repository, this.item});
 
   final AccountRepository repository;
-  final Account? existing;
+  final AccountBalance? item;
 
   @override
   State<_AccountEditor> createState() => _AccountEditorState();
@@ -237,29 +237,40 @@ class _AccountEditor extends StatefulWidget {
 
 class _AccountEditorState extends State<_AccountEditor> {
   late final TextEditingController _name =
-      TextEditingController(text: widget.existing?.name ?? '');
-  late final TextEditingController _initial = TextEditingController(
-    text: widget.existing == null
-        ? ''
-        : formatCents(widget.existing!.initialBalanceCents),
+      TextEditingController(text: widget.item?.account.name ?? '');
+
+  /// 新建账户填的是期初（还没有交易）；已有账户填的是「当前余额」。
+  late final TextEditingController _balance = TextEditingController(
+    text: widget.item == null ? '' : formatCents(widget.item!.balanceCents),
   );
-  late AccountType _type = widget.existing?.type ?? AccountType.wallet;
-  late String _currency = widget.existing?.currency ?? 'CNY';
+  late AccountType _type = widget.item?.account.type ?? AccountType.wallet;
+  late String _currency = widget.item?.account.currency ?? 'CNY';
   late final TextEditingController _billingDay = TextEditingController(
-    text: widget.existing?.billingDay?.toString() ?? '',
+    text: widget.item?.account.billingDay?.toString() ?? '',
   );
   late final TextEditingController _dueDay = TextEditingController(
-    text: widget.existing?.dueDay?.toString() ?? '',
+    text: widget.item?.account.dueDay?.toString() ?? '',
   );
   String? _error;
   bool _saving = false;
 
-  bool get _isNew => widget.existing == null;
+  bool get _isNew => widget.item == null;
+
+  Account get _existing => widget.item!.account;
+
+  /// 交易对余额的净影响：收入 − 支出 − 转出 + 转入。
+  /// 反推期初只要减掉它；新建账户还没有交易，净影响为 0。
+  int get _netEffectCents => widget.item == null
+      ? 0
+      : widget.item!.incomeCents -
+          widget.item!.expenseCents -
+          widget.item!.transferOutCents +
+          widget.item!.transferInCents;
 
   @override
   void dispose() {
     _name.dispose();
-    _initial.dispose();
+    _balance.dispose();
     _billingDay.dispose();
     _dueDay.dispose();
     super.dispose();
@@ -274,8 +285,8 @@ class _AccountEditorState extends State<_AccountEditor> {
     return value;
   }
 
-  int? _parseInitial() {
-    final text = _initial.text.trim();
+  int? _parseBalance() {
+    final text = _balance.text.trim();
     if (text.isEmpty) return 0;
     return parseAmountToCents(text);
   }
@@ -286,9 +297,9 @@ class _AccountEditorState extends State<_AccountEditor> {
       setState(() => _error = '账户名不能为空');
       return;
     }
-    final initial = _parseInitial();
-    if (initial == null) {
-      setState(() => _error = '期初余额要写成数字，如 1234.50');
+    final balance = _parseBalance();
+    if (balance == null) {
+      setState(() => _error = '${_isNew ? '期初余额' : '当前余额'}要写成数字，如 1234.50');
       return;
     }
     final billingDay = _parseDay(_billingDay.text);
@@ -307,7 +318,7 @@ class _AccountEditorState extends State<_AccountEditor> {
         await widget.repository.create(
           name: name,
           type: _type,
-          initialBalanceCents: initial,
+          initialBalanceCents: balance,
           currency: _currency,
           billingDay: _type == AccountType.credit && billingDay > 0
               ? billingDay
@@ -318,15 +329,19 @@ class _AccountEditorState extends State<_AccountEditor> {
       } else {
         final isCredit = _type == AccountType.credit;
         await widget.repository.update(
-          widget.existing!.id,
+          _existing.id,
           name: name,
           type: _type,
-          initialBalanceCents: initial,
           currency: _currency,
           billingDay: isCredit && billingDay > 0 ? billingDay : null,
           clearBillingDay: !isCredit || billingDay == 0,
           dueDay: isCredit && dueDay > 0 ? dueDay : null,
           clearDueDay: !isCredit || dueDay == 0,
+        );
+        // 用户填的是「当前余额」：用最新交易反推期初，页面不做算术。
+        await widget.repository.setBalanceTo(
+          _existing.id,
+          targetBalanceCents: balance,
         );
       }
       if (!mounted) return;
@@ -350,7 +365,7 @@ class _AccountEditorState extends State<_AccountEditor> {
       _error = null;
     });
     try {
-      await widget.repository.delete(widget.existing!.id);
+      await widget.repository.delete(_existing.id);
       if (!mounted) return;
       Navigator.of(context).pop(true);
     } on AccountInUseException catch (error) {
@@ -369,6 +384,7 @@ class _AccountEditorState extends State<_AccountEditor> {
   @override
   Widget build(BuildContext context) {
     final palette = BeanPalette.of(context);
+    final typed = _parseBalance();
 
     return BeanSheet(
       title: _isNew ? '新建账户' : '编辑账户',
@@ -424,17 +440,33 @@ class _AccountEditorState extends State<_AccountEditor> {
             ),
             const SizedBox(height: 14),
             TextField(
-              controller: _initial,
+              controller: _balance,
               keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              onChanged: (_) => setState(() {}),
               inputFormatters: [
                 FilteringTextInputFormatter.allow(RegExp(r'[0-9.\-]')),
               ],
-              decoration: const InputDecoration(
-                labelText: '期初余额',
-                hintText: '0.00',
+              decoration: InputDecoration(
+                labelText: _isNew ? '期初余额' : '当前余额',
+                hintText:
+                    _type == AccountType.credit ? '欠款填负数，如 -1200.00' : '0.00',
                 isDense: true,
               ),
             ),
+            if (!_isNew)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(
+                  typed == null
+                      ? '数字格式不对，如 1234.50'
+                      : '期初余额将反推为 ${formatCents(typed - _netEffectCents)}（历史净值随之平移）',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color:
+                        typed == null ? palette.alert : palette.textSecondary,
+                  ),
+                ),
+              ),
             const SizedBox(height: 14),
             Text(
               '币种',
